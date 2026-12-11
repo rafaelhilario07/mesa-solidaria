@@ -7,9 +7,9 @@ app.innerHTML = `
     <p id="status-api" style="color: #555;">Verificando conexão com a API...</p>
 
     <div style="display: grid; gap: 2rem; margin-top: 1.5rem;">
-      <!-- CADASTRO DE DOADOR -->
+      <!-- CADASTRO / EDIÇÃO DE DOADOR -->
       <section style="padding: 1.25rem; border: 1px solid #ddd; border-radius: 8px;">
-        <h2 style="margin-top: 0;">Cadastrar Doador</h2>
+        <h2 id="titulo-form-doador" style="margin-top: 0;">Cadastrar Doador</h2>
         <form id="form-doador" style="display: grid; gap: 0.75rem;">
           <div>
             <label for="nome" style="display: block; font-weight: 600;">Nome *</label>
@@ -25,16 +25,21 @@ app.innerHTML = `
               <input id="telefone" name="telefone" type="text" placeholder="(14) 99999-9999" style="width: 100%; padding: 0.5rem; box-sizing: border-box;" />
             </div>
           </div>
-          <button type="submit" style="padding: 0.6rem 1rem; background: #16a34a; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">
-            Salvar Doador
-          </button>
+          <div style="display: flex; gap: 0.5rem;">
+            <button type="submit" id="btn-salvar-doador" style="flex: 1; padding: 0.6rem 1rem; background: #16a34a; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">
+              Salvar Doador
+            </button>
+            <button type="button" id="btn-cancelar-doador" style="display: none; padding: 0.6rem 1rem; background: #6b7280; color: #fff; border: none; border-radius: 6px; cursor: pointer;">
+              Cancelar
+            </button>
+          </div>
         </form>
         <p id="mensagem-doador" style="margin-bottom: 0; font-weight: 500;"></p>
       </section>
 
-      <!-- REGISTRO DE DOAÇÃO -->
+      <!-- REGISTRO / EDIÇÃO DE DOAÇÃO -->
       <section style="padding: 1.25rem; border: 1px solid #ddd; border-radius: 8px;">
-        <h2 style="margin-top: 0;">Registrar Doação</h2>
+        <h2 id="titulo-form-doacao" style="margin-top: 0;">Registrar Doação</h2>
         <form id="form-doacao" style="display: grid; gap: 0.75rem;">
           <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 0.75rem;">
             <div>
@@ -62,9 +67,14 @@ app.innerHTML = `
             </button>
           </div>
 
-          <button type="submit" style="padding: 0.6rem 1rem; background: #2563eb; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">
-            Registrar Doação
-          </button>
+          <div style="display: flex; gap: 0.5rem;">
+            <button type="submit" id="btn-salvar-doacao" style="flex: 1; padding: 0.6rem 1rem; background: #2563eb; color: #fff; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;">
+              Registrar Doação
+            </button>
+            <button type="button" id="btn-cancelar-doacao" style="display: none; padding: 0.6rem 1rem; background: #6b7280; color: #fff; border: none; border-radius: 6px; cursor: pointer;">
+              Cancelar
+            </button>
+          </div>
         </form>
         <p id="mensagem-doacao" style="margin-bottom: 0; font-weight: 500;"></p>
       </section>
@@ -85,11 +95,18 @@ app.innerHTML = `
 `;
 
 const statusEl = document.querySelector("#status-api");
+
 const formDoador = document.querySelector("#form-doador");
+const tituloFormDoador = document.querySelector("#titulo-form-doador");
+const btnSalvarDoador = document.querySelector("#btn-salvar-doador");
+const btnCancelarDoador = document.querySelector("#btn-cancelar-doador");
 const msgDoador = document.querySelector("#mensagem-doador");
 const listaDoadoresEl = document.querySelector("#lista-doadores");
 
 const formDoacao = document.querySelector("#form-doacao");
+const tituloFormDoacao = document.querySelector("#titulo-form-doacao");
+const btnSalvarDoacao = document.querySelector("#btn-salvar-doacao");
+const btnCancelarDoacao = document.querySelector("#btn-cancelar-doacao");
 const selectDoador = document.querySelector("#select-doador");
 const containerItens = document.querySelector("#container-itens");
 const btnAddItem = document.querySelector("#btn-add-item");
@@ -97,6 +114,10 @@ const msgDoacao = document.querySelector("#mensagem-doacao");
 const listaDoacoesEl = document.querySelector("#lista-doacoes");
 
 let itensDisponiveis = [];
+let doadoresCache = [];
+let doacoesCache = [];
+let doadorEditandoId = null;
+let doacaoEditandoId = null;
 
 async function verificarApi() {
   try {
@@ -109,12 +130,31 @@ async function verificarApi() {
   }
 }
 
+function resetarEdicaoDoador() {
+  doadorEditandoId = null;
+  formDoador.reset();
+  tituloFormDoador.textContent = "Cadastrar Doador";
+  btnSalvarDoador.textContent = "Salvar Doador";
+  btnCancelarDoador.style.display = "none";
+}
+
+function resetarEdicaoDoacao() {
+  doacaoEditandoId = null;
+  formDoacao.reset();
+  document.querySelector("#data-doacao").value = hoje;
+  containerItens.innerHTML = "";
+  adicionarLinhaItem();
+  tituloFormDoacao.textContent = "Registrar Doação";
+  btnSalvarDoacao.textContent = "Registrar Doação";
+  btnCancelarDoacao.style.display = "none";
+}
+
 async function carregarDoadores() {
   try {
     const res = await fetch("/api/doadores");
-    const doadores = await res.json();
+    doadoresCache = await res.json();
 
-    if (!doadores.length) {
+    if (!doadoresCache.length) {
       selectDoador.innerHTML = '<option value="">Cadastre um doador primeiro</option>';
       listaDoadoresEl.innerHTML = "<p>Nenhum doador cadastrado ainda.</p>";
       return;
@@ -122,7 +162,7 @@ async function carregarDoadores() {
 
     selectDoador.innerHTML =
       '<option value="">Selecione um doador...</option>' +
-      doadores.map((d) => `<option value="${d.id_doador}">${d.nome}</option>`).join("");
+      doadoresCache.map((d) => `<option value="${d.id_doador}">${d.nome}</option>`).join("");
 
     listaDoadoresEl.innerHTML = `
       <table style="width: 100%; border-collapse: collapse;">
@@ -131,16 +171,21 @@ async function carregarDoadores() {
             <th style="padding: 0.5rem;">Nome</th>
             <th style="padding: 0.5rem;">E-mail</th>
             <th style="padding: 0.5rem;">Telefone</th>
+            <th style="padding: 0.5rem; text-align: right;">Ações</th>
           </tr>
         </thead>
         <tbody>
-          ${doadores
+          ${doadoresCache
             .map(
               (d) => `
             <tr style="border-bottom: 1px solid #eee;">
               <td style="padding: 0.5rem;">${d.nome}</td>
               <td style="padding: 0.5rem;">${d.email || "—"}</td>
               <td style="padding: 0.5rem;">${d.telefone || "—"}</td>
+              <td style="padding: 0.5rem; text-align: right; white-space: nowrap;">
+                <button type="button" class="btn-editar-doador" data-id="${d.id_doador}" style="padding: 0.25rem 0.5rem; margin-right: 0.25rem; cursor: pointer;">Editar</button>
+                <button type="button" class="btn-excluir-doador" data-id="${d.id_doador}" style="padding: 0.25rem 0.5rem; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; border-radius: 4px; cursor: pointer;">Excluir</button>
+              </td>
             </tr>
           `
             )
@@ -148,12 +193,41 @@ async function carregarDoadores() {
         </tbody>
       </table>
     `;
+
+    listaDoadoresEl.querySelectorAll(".btn-editar-doador").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const doador = doadoresCache.find((d) => d.id_doador === Number(btn.dataset.id));
+        if (!doador) return;
+        doadorEditandoId = doador.id_doador;
+        formDoador.nome.value = doador.nome;
+        formDoador.email.value = doador.email || "";
+        formDoador.telefone.value = doador.telefone || "";
+        tituloFormDoador.textContent = "Editar Doador";
+        btnSalvarDoador.textContent = "Atualizar Doador";
+        btnCancelarDoador.style.display = "inline-block";
+        msgDoador.textContent = "";
+        formDoador.scrollIntoView({ behavior: "smooth" });
+      });
+    });
+
+    listaDoadoresEl.querySelectorAll(".btn-excluir-doador").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!confirm("Deseja realmente excluir este doador?")) return;
+        const res = await fetch(`/api/doadores/${btn.dataset.id}`, { method: "DELETE" });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.erro || "Erro ao excluir doador.");
+          return;
+        }
+        carregarDoadores();
+      });
+    });
   } catch {
     listaDoadoresEl.innerHTML = "<p style='color: #dc2626;'>Erro ao carregar doadores.</p>";
   }
 }
 
-function adicionarLinhaItem() {
+function adicionarLinhaItem(itemSelecionado = null) {
   const row = document.createElement("div");
   row.className = "item-row";
   row.style.cssText = "display: grid; grid-template-columns: 2fr 1fr auto; gap: 0.5rem; align-items: center;";
@@ -167,11 +241,15 @@ function adicionarLinhaItem() {
       <option value="">Selecione o item...</option>
       ${options}
     </select>
-    <input class="item-qtd" type="number" min="1" value="1" required style="padding: 0.5rem;" />
+    <input class="item-qtd" type="number" min="1" value="${itemSelecionado ? itemSelecionado.quantidade : 1}" required style="padding: 0.5rem;" />
     <button type="button" class="btn-remover" style="padding: 0.45rem 0.7rem; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; border-radius: 6px; cursor: pointer;">
       X
     </button>
   `;
+
+  if (itemSelecionado) {
+    row.querySelector(".item-select").value = String(itemSelecionado.id_item);
+  }
 
   row.querySelector(".btn-remover").addEventListener("click", () => {
     if (containerItens.querySelectorAll(".item-row").length > 1) {
@@ -196,14 +274,14 @@ async function carregarItens() {
 async function carregarDoacoes() {
   try {
     const res = await fetch("/api/doacoes");
-    const doacoes = await res.json();
+    doacoesCache = await res.json();
 
-    if (!doacoes.length) {
+    if (!doacoesCache.length) {
       listaDoacoesEl.innerHTML = "<p>Nenhuma doação registrada ainda.</p>";
       return;
     }
 
-    listaDoacoesEl.innerHTML = doacoes
+    listaDoacoesEl.innerHTML = doacoesCache
       .map((d) => {
         const dataFormatada = new Date(d.data_doacao).toLocaleDateString("pt-BR", { timeZone: "UTC" });
         const itensHtml = d.itens
@@ -212,9 +290,12 @@ async function carregarDoacoes() {
 
         return `
           <div style="padding: 1rem; border: 1px solid #e5e7eb; border-radius: 8px; margin-bottom: 0.75rem;">
-            <div style="display: flex; justify-content: space-between; font-weight: 600;">
-              <span>Doador: ${d.doador_nome}</span>
-              <span>${dataFormatada}</span>
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;">
+              <strong>Doador: ${d.doador_nome} — ${dataFormatada}</strong>
+              <div style="white-space: nowrap;">
+                <button type="button" class="btn-editar-doacao" data-id="${d.id_doacao}" style="padding: 0.25rem 0.5rem; margin-right: 0.25rem; cursor: pointer;">Editar</button>
+                <button type="button" class="btn-excluir-doacao" data-id="${d.id_doacao}" style="padding: 0.25rem 0.5rem; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5; border-radius: 4px; cursor: pointer;">Excluir</button>
+              </div>
             </div>
             ${d.observacao ? `<p style="margin: 0.25rem 0; color: #555; font-size: 0.9rem;">Obs: ${d.observacao}</p>` : ""}
             <ul style="margin: 0.5rem 0 0 1.25rem; padding: 0;">
@@ -224,10 +305,46 @@ async function carregarDoacoes() {
         `;
       })
       .join("");
+
+    listaDoacoesEl.querySelectorAll(".btn-editar-doacao").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const doacao = doacoesCache.find((d) => d.id_doacao === Number(btn.dataset.id));
+        if (!doacao) return;
+        doacaoEditandoId = doacao.id_doacao;
+        selectDoador.value = String(doacao.id_doador);
+        document.querySelector("#data-doacao").value = doacao.data_doacao.split("T")[0];
+        document.querySelector("#observacao").value = doacao.observacao || "";
+
+        containerItens.innerHTML = "";
+        doacao.itens.forEach((item) => adicionarLinhaItem(item));
+
+        tituloFormDoacao.textContent = "Editar Doação";
+        btnSalvarDoacao.textContent = "Atualizar Doação";
+        btnCancelarDoacao.style.display = "inline-block";
+        msgDoacao.textContent = "";
+        formDoacao.scrollIntoView({ behavior: "smooth" });
+      });
+    });
+
+    listaDoacoesEl.querySelectorAll(".btn-excluir-doacao").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!confirm("Deseja realmente excluir esta doação?")) return;
+        const res = await fetch(`/api/doacoes/${btn.dataset.id}`, { method: "DELETE" });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(data.erro || "Erro ao excluir doação.");
+          return;
+        }
+        carregarDoacoes();
+      });
+    });
   } catch {
     listaDoacoesEl.innerHTML = "<p style='color: #dc2626;'>Erro ao carregar doações.</p>";
   }
 }
+
+btnCancelarDoador.addEventListener("click", resetarEdicaoDoador);
+btnCancelarDoacao.addEventListener("click", resetarEdicaoDoacao);
 
 formDoador.addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -239,9 +356,12 @@ formDoador.addEventListener("submit", async (e) => {
     telefone: formDoador.telefone.value.trim() || null,
   };
 
+  const url = doadorEditandoId ? `/api/doadores/${doadorEditandoId}` : "/api/doadores";
+  const method = doadorEditandoId ? "PUT" : "POST";
+
   try {
-    const res = await fetch("/api/doadores", {
-      method: "POST",
+    const res = await fetch(url, {
+      method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
@@ -249,22 +369,25 @@ formDoador.addEventListener("submit", async (e) => {
     const data = await res.json();
 
     if (!res.ok) {
-      msgDoador.textContent = data.erro || "Erro ao cadastrar.";
+      msgDoador.textContent = data.erro || "Erro ao salvar.";
       msgDoador.style.color = "#dc2626";
       return;
     }
 
-    msgDoador.textContent = `Doador "${data.nome}" cadastrado com sucesso!`;
+    msgDoador.textContent = doadorEditandoId
+      ? `Doador "${data.nome}" atualizado com sucesso!`
+      : `Doador "${data.nome}" cadastrado com sucesso!`;
     msgDoador.style.color = "#16a34a";
-    formDoador.reset();
+    resetarEdicaoDoador();
     carregarDoadores();
+    carregarDoacoes();
   } catch {
     msgDoador.textContent = "Falha de comunicação com a API.";
     msgDoador.style.color = "#dc2626";
   }
 });
 
-btnAddItem.addEventListener("click", adicionarLinhaItem);
+btnAddItem.addEventListener("click", () => adicionarLinhaItem());
 
 formDoacao.addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -283,9 +406,12 @@ formDoacao.addEventListener("submit", async (e) => {
     itens,
   };
 
+  const url = doacaoEditandoId ? `/api/doacoes/${doacaoEditandoId}` : "/api/doacoes";
+  const method = doacaoEditandoId ? "PUT" : "POST";
+
   try {
-    const res = await fetch("/api/doacoes", {
-      method: "POST",
+    const res = await fetch(url, {
+      method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
@@ -293,17 +419,16 @@ formDoacao.addEventListener("submit", async (e) => {
     const data = await res.json();
 
     if (!res.ok) {
-      msgDoacao.textContent = data.erro || "Erro ao registrar doação.";
+      msgDoacao.textContent = data.erro || "Erro ao salvar doação.";
       msgDoacao.style.color = "#dc2626";
       return;
     }
 
-    msgDoacao.textContent = "Doação registrada com sucesso!";
+    msgDoacao.textContent = doacaoEditandoId
+      ? "Doação atualizada com sucesso!"
+      : "Doação registrada com sucesso!";
     msgDoacao.style.color = "#16a34a";
-    formDoacao.reset();
-    document.querySelector("#data-doacao").value = hoje;
-    containerItens.innerHTML = "";
-    adicionarLinhaItem();
+    resetarEdicaoDoacao();
     carregarDoacoes();
   } catch {
     msgDoacao.textContent = "Falha de comunicação com a API.";
