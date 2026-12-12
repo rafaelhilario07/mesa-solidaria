@@ -17,3 +17,5 @@ INSERT INTO item (id_categoria, nome, unidade) VALUES
   ((SELECT id_categoria FROM categoria WHERE nome = 'Limpeza'), 'Sabão em pó', 'kg'),
   ((SELECT id_categoria FROM categoria WHERE nome = 'Bebidas'), 'Leite integral', 'litro'),
   ((SELECT id_categoria FROM categoria WHERE nome = 'Bebidas'), 'Água mineral', 'litro');
+  INSERT IGNORE INTO usuario (nome, email, senha) VALUES
+  ('Voluntário Demonstração', 'voluntario@mesa.org', 'mesa123');

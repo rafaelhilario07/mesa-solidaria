@@ -1,13 +1,32 @@
 import "dotenv/config";
 import express from "express";
+import jwt from "jsonwebtoken";
 import pool from "./db.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const JWT_SECRET = process.env.JWT_SECRET || "segredo_mesa_solidaria";
 
 app.use(express.json());
 
-// Verifica se a API e o banco estão respondendo
+// Middleware de autenticação
+function autenticar(req, res, next) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return res.status(401).json({ erro: "Token não fornecido. Faça login." });
+  }
+
+  const token = authHeader.split(" ")[1];
+  try {
+    req.usuario = jwt.verify(token, JWT_SECRET);
+    next();
+  } catch {
+    return res.status(401).json({ erro: "Sessão expirada ou token inválido. Faça login novamente." });
+  }
+}
+
+// ==================== ROTAS PÚBLICAS ====================
+
 app.get("/api/health", async (req, res) => {
   try {
     await pool.query("SELECT 1");
@@ -25,9 +44,42 @@ app.get("/api/health", async (req, res) => {
   }
 });
 
-// ==================== DOADORES ====================
+app.post("/api/login", async (req, res) => {
+  const { email, senha } = req.body;
 
-app.get("/api/doadores", async (req, res) => {
+  if (!email || !senha) {
+    return res.status(400).json({ erro: "E-mail e senha são obrigatórios." });
+  }
+
+  try {
+    const [rows] = await pool.query(
+      "SELECT id_usuario, nome, email, senha FROM usuario WHERE email = ?",
+      [email.trim()]
+    );
+
+    if (!rows.length || rows[0].senha !== senha) {
+      return res.status(401).json({ erro: "E-mail ou senha inválidos." });
+    }
+
+    const usuario = rows[0];
+    const token = jwt.sign(
+      { id_usuario: usuario.id_usuario, nome: usuario.nome, email: usuario.email },
+      JWT_SECRET,
+      { expiresIn: "4h" }
+    );
+
+    res.json({
+      token,
+      usuario: { id_usuario: usuario.id_usuario, nome: usuario.nome, email: usuario.email },
+    });
+  } catch (err) {
+    res.status(500).json({ erro: "Erro ao realizar login." });
+  }
+});
+
+// ==================== DOADORES (PROTEGIDO) ====================
+
+app.get("/api/doadores", autenticar, async (req, res) => {
   try {
     const [rows] = await pool.query(
       "SELECT id_doador, nome, email, telefone, data_cadastro FROM doador ORDER BY id_doador DESC"
@@ -38,7 +90,7 @@ app.get("/api/doadores", async (req, res) => {
   }
 });
 
-app.post("/api/doadores", async (req, res) => {
+app.post("/api/doadores", autenticar, async (req, res) => {
   const { nome, email, telefone } = req.body;
 
   if (!nome || nome.trim() === "") {
@@ -64,9 +116,62 @@ app.post("/api/doadores", async (req, res) => {
   }
 });
 
-// ==================== CATEGORIAS ====================
+app.put("/api/doadores/:id", autenticar, async (req, res) => {
+  const { id } = req.params;
+  const { nome, email, telefone } = req.body;
 
-app.get("/api/categorias", async (req, res) => {
+  if (!nome || nome.trim() === "") {
+    return res.status(400).json({ erro: "O nome do doador é obrigatório." });
+  }
+
+  try {
+    const [result] = await pool.query(
+      "UPDATE doador SET nome = ?, email = ?, telefone = ? WHERE id_doador = ?",
+      [nome.trim(), email || null, telefone || null, id]
+    );
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ erro: "Doador não encontrado." });
+    }
+
+    res.json({
+      id_doador: Number(id),
+      nome: nome.trim(),
+      email: email || null,
+      telefone: telefone || null,
+    });
+  } catch (err) {
+    if (err.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({ erro: "Este e-mail já está cadastrado." });
+    }
+    res.status(500).json({ erro: "Erro ao atualizar doador." });
+  }
+});
+
+app.delete("/api/doadores/:id", autenticar, async (req, res) => {
+  const { id } = req.params;
+
+  try {
+    const [result] = await pool.query("DELETE FROM doador WHERE id_doador = ?", [id]);
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ erro: "Doador não encontrado." });
+    }
+
+    res.json({ mensagem: "Doador excluído com sucesso." });
+  } catch (err) {
+    if (err.code === "ER_ROW_IS_REFERENCED_2") {
+      return res.status(409).json({
+        erro: "Não é possível excluir este doador porque ele possui doações registradas.",
+      });
+    }
+    res.status(500).json({ erro: "Erro ao excluir doador." });
+  }
+});
+
+// ==================== CATEGORIAS E ITENS (PROTEGIDO) ====================
+
+app.get("/api/categorias", autenticar, async (req, res) => {
   try {
     const [rows] = await pool.query(
       "SELECT id_categoria, nome FROM categoria ORDER BY nome"
@@ -77,30 +182,7 @@ app.get("/api/categorias", async (req, res) => {
   }
 });
 
-app.post("/api/categorias", async (req, res) => {
-  const { nome } = req.body;
-
-  if (!nome || nome.trim() === "") {
-    return res.status(400).json({ erro: "O nome da categoria é obrigatório." });
-  }
-
-  try {
-    const [result] = await pool.query(
-      "INSERT INTO categoria (nome) VALUES (?)",
-      [nome.trim()]
-    );
-    res.status(201).json({ id_categoria: result.insertId, nome: nome.trim() });
-  } catch (err) {
-    if (err.code === "ER_DUP_ENTRY") {
-      return res.status(409).json({ erro: "Esta categoria já existe." });
-    }
-    res.status(500).json({ erro: "Erro ao cadastrar categoria." });
-  }
-});
-
-// ==================== ITENS ====================
-
-app.get("/api/itens", async (req, res) => {
+app.get("/api/itens", autenticar, async (req, res) => {
   try {
     const [rows] = await pool.query(`
       SELECT i.id_item, i.nome, i.unidade, i.id_categoria, c.nome AS categoria
@@ -114,37 +196,9 @@ app.get("/api/itens", async (req, res) => {
   }
 });
 
-app.post("/api/itens", async (req, res) => {
-  const { id_categoria, nome, unidade } = req.body;
+// ==================== DOAÇÕES (PROTEGIDO) ====================
 
-  if (!id_categoria || !nome || nome.trim() === "" || !unidade || unidade.trim() === "") {
-    return res.status(400).json({
-      erro: "Categoria, nome e unidade do item são obrigatórios.",
-    });
-  }
-
-  try {
-    const [result] = await pool.query(
-      "INSERT INTO item (id_categoria, nome, unidade) VALUES (?, ?, ?)",
-      [id_categoria, nome.trim(), unidade.trim()]
-    );
-    res.status(201).json({
-      id_item: result.insertId,
-      id_categoria,
-      nome: nome.trim(),
-      unidade: unidade.trim(),
-    });
-  } catch (err) {
-    if (err.code === "ER_NO_REFERENCED_ROW_2") {
-      return res.status(400).json({ erro: "Categoria não encontrada." });
-    }
-    res.status(500).json({ erro: "Erro ao cadastrar item." });
-  }
-});
-
-// ==================== DOAÇÕES ====================
-
-app.get("/api/doacoes", async (req, res) => {
+app.get("/api/doacoes", autenticar, async (req, res) => {
   try {
     const [doacoes] = await pool.query(`
       SELECT d.id_doacao, d.id_doador, dr.nome AS doador_nome, d.data_doacao, d.observacao
@@ -174,7 +228,7 @@ app.get("/api/doacoes", async (req, res) => {
   }
 });
 
-app.post("/api/doacoes", async (req, res) => {
+app.post("/api/doacoes", autenticar, async (req, res) => {
   const { id_doador, data_doacao, observacao, itens } = req.body;
 
   if (!id_doador || !data_doacao || !Array.isArray(itens) || itens.length === 0) {
@@ -226,66 +280,7 @@ app.post("/api/doacoes", async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`API rodando em http://localhost:${PORT}`);
-});
-// Editar um doador
-app.put("/api/doadores/:id", async (req, res) => {
-  const { id } = req.params;
-  const { nome, email, telefone } = req.body;
-
-  if (!nome || nome.trim() === "") {
-    return res.status(400).json({ erro: "O nome do doador é obrigatório." });
-  }
-
-  try {
-    const [result] = await pool.query(
-      "UPDATE doador SET nome = ?, email = ?, telefone = ? WHERE id_doador = ?",
-      [nome.trim(), email || null, telefone || null, id]
-    );
-
-    if (result.affectedRows === 0) {
-      return res.status(404).json({ erro: "Doador não encontrado." });
-    }
-
-    res.json({
-      id_doador: Number(id),
-      nome: nome.trim(),
-      email: email || null,
-      telefone: telefone || null,
-    });
-  } catch (err) {
-    if (err.code === "ER_DUP_ENTRY") {
-      return res.status(409).json({ erro: "Este e-mail já está cadastrado." });
-    }
-    res.status(500).json({ erro: "Erro ao atualizar doador." });
-  }
-});
-
-// Excluir um doador
-app.delete("/api/doadores/:id", async (req, res) => {
-  const { id } = req.params;
-
-  try {
-    const [result] = await pool.query("DELETE FROM doador WHERE id_doador = ?", [id]);
-
-    if (result.affectedRows === 0) {
-      return res.status(404).json({ erro: "Doador não encontrado." });
-    }
-
-    res.json({ mensagem: "Doador excluído com sucesso." });
-  } catch (err) {
-    if (err.code === "ER_ROW_IS_REFERENCED_2") {
-      return res.status(409).json({
-        erro: "Não é possível excluir este doador porque ele possui doações registradas.",
-      });
-    }
-    res.status(500).json({ erro: "Erro ao excluir doador." });
-  }
-});
-
-// Editar uma doação
-app.put("/api/doacoes/:id", async (req, res) => {
+app.put("/api/doacoes/:id", autenticar, async (req, res) => {
   const { id } = req.params;
   const { id_doador, data_doacao, observacao, itens } = req.body;
 
@@ -343,8 +338,7 @@ app.put("/api/doacoes/:id", async (req, res) => {
   }
 });
 
-// Excluir uma doação (os itens ligados a ela são removidos pelo ON DELETE CASCADE)
-app.delete("/api/doacoes/:id", async (req, res) => {
+app.delete("/api/doacoes/:id", autenticar, async (req, res) => {
   const { id } = req.params;
 
   try {
@@ -358,4 +352,8 @@ app.delete("/api/doacoes/:id", async (req, res) => {
   } catch (err) {
     res.status(500).json({ erro: "Erro ao excluir doação." });
   }
+});
+
+app.listen(PORT, () => {
+  console.log(`API rodando em http://localhost:${PORT}`);
 });
